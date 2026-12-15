@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use sha2::{Sha256, Digest};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -32,8 +32,9 @@ pub struct ModuleManager {
 impl ModuleManager {
     pub fn new(config: Config) -> Result<Self> {
         let cache_dir = config.cache.directory.clone();
-        fs::create_dir_all(&cache_dir)
-            .with_context(|| format!("Failed to create cache directory: {}", cache_dir.display()))?;
+        fs::create_dir_all(&cache_dir).with_context(|| {
+            format!("Failed to create cache directory: {}", cache_dir.display())
+        })?;
 
         Ok(Self {
             config,
@@ -64,15 +65,21 @@ impl ModuleManager {
         match &module_config.source {
             ModuleSource::Local { path } => self.load_local_module(module_config, path).await,
             ModuleSource::Http { url, checksum } => {
-                self.load_http_module(module_config, url, checksum.as_deref()).await
+                self.load_http_module(module_config, url, checksum.as_deref())
+                    .await
             }
             ModuleSource::Registry { name, version } => {
-                self.load_registry_module(module_config, name, version.as_deref()).await
+                self.load_registry_module(module_config, name, version.as_deref())
+                    .await
             }
         }
     }
 
-    async fn load_local_module(&self, config: &ModuleConfig, path: &Path) -> Result<ModuleMetadata> {
+    async fn load_local_module(
+        &self,
+        config: &ModuleConfig,
+        path: &Path,
+    ) -> Result<ModuleMetadata> {
         let wasm_path = if path.is_absolute() {
             path.to_path_buf()
         } else {
@@ -105,7 +112,10 @@ impl ModuleManager {
         Ok(ModuleMetadata {
             id: Uuid::new_v4().to_string(),
             name: config.name.clone(),
-            version: config.version.clone().unwrap_or_else(|| "unknown".to_string()),
+            version: config
+                .version
+                .clone()
+                .unwrap_or_else(|| "unknown".to_string()),
             description: config.description.clone().unwrap_or_default(),
             checksum,
             size_bytes,
@@ -121,8 +131,11 @@ impl ModuleManager {
         url: &str,
         expected_checksum: Option<&str>,
     ) -> Result<ModuleMetadata> {
-        let module_id = format!("{}_{}", config.name, 
-            expected_checksum.unwrap_or(&format!("{:x}", md5::compute(url))));
+        let module_id = format!(
+            "{}_{}",
+            config.name,
+            expected_checksum.unwrap_or(&format!("{:x}", md5::compute(url)))
+        );
         let cached_path = self.cache_dir.join(format!("{}.wasm", module_id));
 
         // Check if module is already cached and valid
@@ -134,7 +147,11 @@ impl ModuleManager {
         }
 
         println!("Downloading module from: {}", url);
-        let response = self.client.get(url).send().await
+        let response = self
+            .client
+            .get(url)
+            .send()
+            .await
             .with_context(|| format!("Failed to download module from: {}", url))?;
 
         if !response.status().is_success() {
@@ -145,7 +162,9 @@ impl ModuleManager {
             ));
         }
 
-        let wasm_bytes = response.bytes().await
+        let wasm_bytes = response
+            .bytes()
+            .await
             .context("Failed to read response body")?;
 
         let checksum = self.calculate_checksum(&wasm_bytes);
@@ -171,7 +190,10 @@ impl ModuleManager {
         let metadata = ModuleMetadata {
             id: module_id.clone(),
             name: config.name.clone(),
-            version: config.version.clone().unwrap_or_else(|| "unknown".to_string()),
+            version: config
+                .version
+                .clone()
+                .unwrap_or_else(|| "unknown".to_string()),
             description: config.description.clone().unwrap_or_default(),
             checksum,
             size_bytes: wasm_bytes.len() as u64,
@@ -193,7 +215,9 @@ impl ModuleManager {
         _version: Option<&str>,
     ) -> Result<ModuleMetadata> {
         // TODO: Implement registry module loading when we have a registry
-        Err(anyhow::anyhow!("Registry module loading not yet implemented"))
+        Err(anyhow::anyhow!(
+            "Registry module loading not yet implemented"
+        ))
     }
 
     fn validate_wasm_module(&self, wasm_bytes: &[u8]) -> Result<()> {
@@ -226,26 +250,28 @@ impl ModuleManager {
 
     fn load_cached_metadata(&self, module_id: &str) -> Result<ModuleMetadata> {
         let metadata_path = self.get_metadata_path(module_id);
-        let contents = fs::read_to_string(&metadata_path)
-            .context("Failed to read cached metadata")?;
-        let metadata: ModuleMetadata = serde_json::from_str(&contents)
-            .context("Failed to parse cached metadata")?;
+        let contents =
+            fs::read_to_string(&metadata_path).context("Failed to read cached metadata")?;
+        let metadata: ModuleMetadata =
+            serde_json::from_str(&contents).context("Failed to parse cached metadata")?;
         Ok(metadata)
     }
 
     fn save_cached_metadata(&self, metadata: &ModuleMetadata) -> Result<()> {
         let metadata_path = self.get_metadata_path(&metadata.id);
-        let contents = serde_json::to_string_pretty(metadata)
-            .context("Failed to serialize metadata")?;
-        fs::write(&metadata_path, contents)
-            .context("Failed to write metadata to cache")?;
+        let contents =
+            serde_json::to_string_pretty(metadata).context("Failed to serialize metadata")?;
+        fs::write(&metadata_path, contents).context("Failed to write metadata to cache")?;
         Ok(())
     }
 
     fn is_cache_valid(&self, metadata: &ModuleMetadata) -> bool {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         let ttl_seconds = self.config.cache.ttl_hours * 3600;
-        
+
         (now - metadata.cached_at) < ttl_seconds
     }
 
@@ -258,15 +284,23 @@ impl ModuleManager {
     }
 
     pub fn get_module_bytes(&self, name: &str) -> Result<Vec<u8>> {
-        let metadata = self.loaded_modules.get(name)
+        let metadata = self
+            .loaded_modules
+            .get(name)
             .ok_or_else(|| anyhow::anyhow!("Module '{}' not loaded", name))?;
 
-        fs::read(&metadata.wasm_path)
-            .with_context(|| format!("Failed to read module file: {}", metadata.wasm_path.display()))
+        fs::read(&metadata.wasm_path).with_context(|| {
+            format!(
+                "Failed to read module file: {}",
+                metadata.wasm_path.display()
+            )
+        })
     }
 
     pub async fn reload_module(&mut self, name: &str) -> Result<()> {
-        let module_config = self.config.find_module(name)
+        let module_config = self
+            .config
+            .find_module(name)
             .ok_or_else(|| anyhow::anyhow!("Module '{}' not found in configuration", name))?
             .clone();
 
@@ -289,4 +323,3 @@ impl ModuleManager {
         Ok(())
     }
 }
-
