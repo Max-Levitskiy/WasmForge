@@ -1,19 +1,19 @@
-use wasmtime::*;
+use clap::Parser;
 use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, BufReader};
-use clap::Parser;
-use tokio::net::{TcpListener, TcpStream};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as AsyncBufReader};
+use tokio::net::{TcpListener, TcpStream};
+use wasmtime::*;
 
 mod config;
 mod module_manager;
-mod wasm_executor;
 mod tool_discovery;
+mod wasm_executor;
 
 use config::Config;
 use module_manager::ModuleManager;
-use wasm_executor::WasmExecutor;
 use tool_discovery::ToolDiscovery;
+use wasm_executor::WasmExecutor;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 struct MCPRequest {
@@ -50,7 +50,7 @@ impl WasmForgeServer {
         // Load all modules
         module_manager.load_all_modules().await?;
         executor.load_modules_from_manager(&module_manager).await?;
-        
+
         // Discover tools from loaded modules
         tool_discovery.discover_tools_from_executor(&executor)?;
         tool_discovery.print_discovered_tools();
@@ -87,19 +87,17 @@ async fn handle_mcp_message(request: MCPRequest, server: &mut WasmForgeServer) -
             result: Some(server.tool_discovery.get_mcp_tools_schema()),
             error: None,
         },
-        "tools/call" => {
-            match handle_tool_call(request.clone(), server).await {
-                Ok(response) => response,
-                Err(e) => MCPResponse {
-                    jsonrpc: "2.0".to_string(),
-                    id: request.id,
-                    result: None,
-                    error: Some(serde_json::json!({
-                        "code": -32000,
-                        "message": e.to_string()
-                    })),
-                }
-            }
+        "tools/call" => match handle_tool_call(request.clone(), server).await {
+            Ok(response) => response,
+            Err(e) => MCPResponse {
+                jsonrpc: "2.0".to_string(),
+                id: request.id,
+                result: None,
+                error: Some(serde_json::json!({
+                    "code": -32000,
+                    "message": e.to_string()
+                })),
+            },
         },
         _ => MCPResponse {
             jsonrpc: "2.0".to_string(),
@@ -113,27 +111,40 @@ async fn handle_mcp_message(request: MCPRequest, server: &mut WasmForgeServer) -
     }
 }
 
-async fn handle_tool_call(request: MCPRequest, server: &mut WasmForgeServer) -> Result<MCPResponse, anyhow::Error> {
-    let params = request.params.ok_or_else(|| anyhow::anyhow!("Missing parameters"))?;
-    let tool_name = params.get("name")
+async fn handle_tool_call(
+    request: MCPRequest,
+    server: &mut WasmForgeServer,
+) -> Result<MCPResponse, anyhow::Error> {
+    let params = request
+        .params
+        .ok_or_else(|| anyhow::anyhow!("Missing parameters"))?;
+    let tool_name = params
+        .get("name")
         .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow::anyhow!("Missing tool name"))?;
-    let arguments = params.get("arguments")
+    let arguments = params
+        .get("arguments")
         .ok_or_else(|| anyhow::anyhow!("Missing arguments"))?;
 
     // Find the tool in our discovery system
-    let tool = server.tool_discovery.find_tool_by_name(tool_name)
+    let tool = server
+        .tool_discovery
+        .find_tool_by_name(tool_name)
         .ok_or_else(|| anyhow::anyhow!("Unknown tool: {}", tool_name))?;
 
     // Call the appropriate function based on the tool's pattern
     let result_text = match tool.pattern.as_str() {
         "i32_i32_to_i32" => {
-            let a = arguments.get("a")
+            let a = arguments
+                .get("a")
                 .and_then(|v| v.as_i64())
-                .ok_or_else(|| anyhow::anyhow!("Missing or invalid parameter 'a'"))? as i32;
-            let b = arguments.get("b")
+                .ok_or_else(|| anyhow::anyhow!("Missing or invalid parameter 'a'"))?
+                as i32;
+            let b = arguments
+                .get("b")
                 .and_then(|v| v.as_i64())
-                .ok_or_else(|| anyhow::anyhow!("Missing or invalid parameter 'b'"))? as i32;
+                .ok_or_else(|| anyhow::anyhow!("Missing or invalid parameter 'b'"))?
+                as i32;
 
             let result = server.executor.call_function_i32_i32_to_i32(
                 &tool.module_name,
@@ -142,12 +153,16 @@ async fn handle_tool_call(request: MCPRequest, server: &mut WasmForgeServer) -> 
                 b,
             )?;
 
-            format!("WASM calculation result: {} (from {}::{})", result, tool.module_name, tool.function_name)
+            format!(
+                "WASM calculation result: {} (from {}::{})",
+                result, tool.module_name, tool.function_name
+            )
         }
         "ptr_len_to_i32" => {
             // Handle different async operation patterns
             if tool.function_name == "validate_url" {
-                let url = arguments.get("url")
+                let url = arguments
+                    .get("url")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| anyhow::anyhow!("Missing or invalid parameter 'url'"))?;
 
@@ -160,54 +175,71 @@ async fn handle_tool_call(request: MCPRequest, server: &mut WasmForgeServer) -> 
                 format!("URL validation result: {} (1=valid, 0=invalid)", result)
             } else if tool.function_name == "prepare_http_get" {
                 // New HTTP GET async operation
-                let url = arguments.get("url")
+                let url = arguments
+                    .get("url")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| anyhow::anyhow!("Missing URL parameter"))?;
 
-                let content = server.executor.http_get_with_validation(&tool.module_name, url).await?;
-                
-                format!("HTTP GET successful!\nURL: {}\nContent length: {} bytes\n\nContent preview (first 500 chars):\n{}", 
+                let content = server
+                    .executor
+                    .http_get_with_validation(&tool.module_name, url)
+                    .await?;
+
+                format!(
+                    "HTTP GET successful!\nURL: {}\nContent length: {} bytes\n\nContent preview (first 500 chars):\n{}",
                     url,
                     content.len(),
-                    if content.len() > 500 { 
-                        format!("{}...", &content[..500]) 
-                    } else { 
-                        content 
+                    if content.len() > 500 {
+                        format!("{}...", &content[..500])
+                    } else {
+                        content
                     }
                 )
             } else if tool.function_name == "prepare_file_read" {
                 // New file reading async operation
-                let file_path = arguments.get("path")
+                let file_path = arguments
+                    .get("path")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| anyhow::anyhow!("Missing path parameter"))?;
 
-                let content = server.executor.read_file_with_validation(&tool.module_name, file_path).await?;
-                
-                format!("File read successful!\nPath: {}\nContent length: {} bytes\n\nContent:\n{}", 
+                let content = server
+                    .executor
+                    .read_file_with_validation(&tool.module_name, file_path)
+                    .await?;
+
+                format!(
+                    "File read successful!\nPath: {}\nContent length: {} bytes\n\nContent:\n{}",
                     file_path,
                     content.len(),
                     content
                 )
             } else if tool.function_name == "prepare_file_write" {
                 // New file writing async operation
-                let file_path = arguments.get("path")
+                let file_path = arguments
+                    .get("path")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| anyhow::anyhow!("Missing path parameter"))?;
-                
-                let content = arguments.get("content")
+
+                let content = arguments
+                    .get("content")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| anyhow::anyhow!("Missing content parameter"))?;
 
-                let result = server.executor.write_file_with_validation(&tool.module_name, file_path, content).await?;
-                
-                format!("File write successful!\nPath: {}\nContent length: {} bytes\nResult: {}", 
+                let result = server
+                    .executor
+                    .write_file_with_validation(&tool.module_name, file_path, content)
+                    .await?;
+
+                format!(
+                    "File write successful!\nPath: {}\nContent length: {} bytes\nResult: {}",
                     file_path,
                     content.len(),
                     result
                 )
             } else if tool.function_name == "prepare_shell_exec" {
                 // Shell execution with dual validation and config-driven allow-list
-                let cmd = arguments.get("command")
+                let cmd = arguments
+                    .get("command")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| anyhow::anyhow!("Missing command parameter"))?;
 
@@ -224,10 +256,15 @@ async fn handle_tool_call(request: MCPRequest, server: &mut WasmForgeServer) -> 
                 if let Some(module_config) = module_config_opt {
                     // Prefer structured tool security config
                     if let Some(tools) = &module_config.tools {
-                        if let Some(tool_cfg) = tools.iter().find(|t| t.function_name == "prepare_shell_exec") {
+                        if let Some(tool_cfg) = tools
+                            .iter()
+                            .find(|t| t.function_name == "prepare_shell_exec")
+                        {
                             if let Some(sec) = &tool_cfg.security {
                                 if let Some(list) = &sec.allowed_commands {
-                                    if !list.is_empty() { allowed = list.clone(); }
+                                    if !list.is_empty() {
+                                        allowed = list.clone();
+                                    }
                                 }
                             }
                         }
@@ -236,32 +273,47 @@ async fn handle_tool_call(request: MCPRequest, server: &mut WasmForgeServer) -> 
                     // Fallback: metadata CSV
                     if let Some(meta) = &module_config.metadata {
                         if let Some(csv) = meta.get("allowed_commands_csv") {
-                            let parsed: Vec<String> = csv.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-                            if !parsed.is_empty() { allowed = parsed; }
+                            let parsed: Vec<String> = csv
+                                .split(',')
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty())
+                                .collect();
+                            if !parsed.is_empty() {
+                                allowed = parsed;
+                            }
                         }
                     }
                 }
 
-                let result = server.executor.execute_shell_with_validation(&tool.module_name, cmd, &allowed).await?;
+                let result = server
+                    .executor
+                    .execute_shell_with_validation(&tool.module_name, cmd, &allowed)
+                    .await?;
                 result
             } else if tool.name == "fetch" {
                 // Legacy fetch tool for backward compatibility
-                let url = arguments.get("url")
+                let url = arguments
+                    .get("url")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| anyhow::anyhow!("Missing URL parameter"))?;
 
-                let content = server.executor.fetch_url_with_validation(&tool.module_name, url).await?;
-                
-                format!("URL: {}\n\nContent (first 500 chars):\n{}", 
-                    url, 
-                    if content.len() > 500 { 
-                        format!("{}...", &content[..500]) 
-                    } else { 
-                        content 
+                let content = server
+                    .executor
+                    .fetch_url_with_validation(&tool.module_name, url)
+                    .await?;
+
+                format!(
+                    "URL: {}\n\nContent (first 500 chars):\n{}",
+                    url,
+                    if content.len() > 500 {
+                        format!("{}...", &content[..500])
+                    } else {
+                        content
                     }
                 )
             } else if tool.function_name == "prepare_recommend_mcps" {
-                let task = arguments.get("task")
+                let task = arguments
+                    .get("task")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| anyhow::anyhow!("Missing task parameter"))?;
 
@@ -271,7 +323,9 @@ async fn handle_tool_call(request: MCPRequest, server: &mut WasmForgeServer) -> 
                     &tool.function_name,
                     task.as_bytes(),
                 )? == 1;
-                if !ok { return Err(anyhow::anyhow!("Task rejected by WASM validation")); }
+                if !ok {
+                    return Err(anyhow::anyhow!("Task rejected by WASM validation"));
+                }
 
                 // Build recommendations from discovered tools
                 let query = task.to_lowercase();
@@ -298,25 +352,36 @@ async fn handle_tool_call(request: MCPRequest, server: &mut WasmForgeServer) -> 
                 let contains_any = |words: &[&str]| words.iter().any(|w| query.contains(w));
 
                 // Web browser
-                if has_fn("prepare_http_get") && contains_any(&["download","fetch","http","https","url","get","retrieve","request"]) {
+                if has_fn("prepare_http_get")
+                    && contains_any(&[
+                        "download", "fetch", "http", "https", "url", "get", "retrieve", "request",
+                    ])
+                {
                     categories.push(serde_json::json!({
                         "name": "web_browser",
                         "description": "Fetch content via HTTP GET with WASM validation",
-                        "methods": collect_methods(&["prepare_http_get"]) 
+                        "methods": collect_methods(&["prepare_http_get"])
                     }));
                 }
 
                 // File ops
-                if (has_fn("prepare_file_read") || has_fn("prepare_file_write")) && contains_any(&["save","file","write","read","open","load","store"]) {
+                if (has_fn("prepare_file_read") || has_fn("prepare_file_write"))
+                    && contains_any(&["save", "file", "write", "read", "open", "load", "store"])
+                {
                     categories.push(serde_json::json!({
                         "name": "file_ops",
                         "description": "Read and write files with WASM path validation",
-                        "methods": collect_methods(&["prepare_file_read","prepare_file_write"]) 
+                        "methods": collect_methods(&["prepare_file_read","prepare_file_write"])
                     }));
                 }
 
                 // Shell executor
-                if has_fn("prepare_shell_exec") && contains_any(&["shell","bash","command","execute","run","ls","echo","cat","wc","uname","terminal"]) {
+                if has_fn("prepare_shell_exec")
+                    && contains_any(&[
+                        "shell", "bash", "command", "execute", "run", "ls", "echo", "cat", "wc",
+                        "uname", "terminal",
+                    ])
+                {
                     categories.push(serde_json::json!({
                         "name": "shell_executor",
                         "description": "Execute simple whitelisted shell commands with WASM validation",
@@ -326,27 +391,34 @@ async fn handle_tool_call(request: MCPRequest, server: &mut WasmForgeServer) -> 
 
                 // Fallback: if none matched, include the three families if present
                 if categories.is_empty() {
-                    if has_fn("prepare_http_get") { categories.push(serde_json::json!({
-                        "name": "web_browser",
-                        "description": "Fetch content via HTTP GET with WASM validation",
-                        "methods": collect_methods(&["prepare_http_get"]) 
-                    })); }
-                    if has_fn("prepare_file_read") || has_fn("prepare_file_write") { categories.push(serde_json::json!({
-                        "name": "file_ops",
-                        "description": "Read and write files with WASM path validation",
-                        "methods": collect_methods(&["prepare_file_read","prepare_file_write"]) 
-                    })); }
-                    if has_fn("prepare_shell_exec") { categories.push(serde_json::json!({
+                    if has_fn("prepare_http_get") {
+                        categories.push(serde_json::json!({
+                            "name": "web_browser",
+                            "description": "Fetch content via HTTP GET with WASM validation",
+                            "methods": collect_methods(&["prepare_http_get"])
+                        }));
+                    }
+                    if has_fn("prepare_file_read") || has_fn("prepare_file_write") {
+                        categories.push(serde_json::json!({
+                            "name": "file_ops",
+                            "description": "Read and write files with WASM path validation",
+                            "methods": collect_methods(&["prepare_file_read","prepare_file_write"])
+                        }));
+                    }
+                    if has_fn("prepare_shell_exec") {
+                        categories.push(serde_json::json!({
                         "name": "shell_executor",
                         "description": "Execute simple whitelisted shell commands with WASM validation",
                         "methods": collect_methods(&["prepare_shell_exec"]) 
-                    })); }
+                    }));
+                    }
                 }
 
                 let json_text = serde_json::to_string_pretty(&serde_json::json!(categories))?;
                 json_text
             } else {
-                let data = arguments.get("data")
+                let data = arguments
+                    .get("data")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| anyhow::anyhow!("Missing or invalid parameter 'data'"))?;
 
@@ -356,19 +428,27 @@ async fn handle_tool_call(request: MCPRequest, server: &mut WasmForgeServer) -> 
                     data.as_bytes(),
                 )?;
 
-                format!("WASM processing result: {} (from {}::{})", result, tool.module_name, tool.function_name)
+                format!(
+                    "WASM processing result: {} (from {}::{})",
+                    result, tool.module_name, tool.function_name
+                )
             }
         }
         "no_params_to_i32" => {
-            let result = server.executor.call_function_no_params_to_i32(
-                &tool.module_name,
-                &tool.function_name,
-            )?;
+            let result = server
+                .executor
+                .call_function_no_params_to_i32(&tool.module_name, &tool.function_name)?;
 
-            format!("WASM result: {} (from {}::{})", result, tool.module_name, tool.function_name)
+            format!(
+                "WASM result: {} (from {}::{})",
+                result, tool.module_name, tool.function_name
+            )
         }
         _ => {
-            return Err(anyhow::anyhow!("Unsupported function pattern: {}", tool.pattern));
+            return Err(anyhow::anyhow!(
+                "Unsupported function pattern: {}",
+                tool.pattern
+            ));
         }
     };
 
@@ -394,17 +474,20 @@ struct Args {
     /// Port to listen on for TCP connections (if not specified, uses stdio)
     #[arg(short, long)]
     port: Option<u16>,
-    
+
     /// Host to bind to
     #[arg(long, default_value = "127.0.0.1")]
     host: String,
 }
 
-async fn handle_tcp_connection(mut stream: TcpStream, server: std::sync::Arc<tokio::sync::Mutex<WasmForgeServer>>) -> Result<(), anyhow::Error> {
+async fn handle_tcp_connection(
+    mut stream: TcpStream,
+    server: std::sync::Arc<tokio::sync::Mutex<WasmForgeServer>>,
+) -> Result<(), anyhow::Error> {
     let (reader, mut writer) = stream.split();
     let mut reader = AsyncBufReader::new(reader);
     let mut line = String::new();
-    
+
     loop {
         line.clear();
         match reader.read_line(&mut line).await? {
@@ -413,7 +496,7 @@ async fn handle_tcp_connection(mut stream: TcpStream, server: std::sync::Arc<tok
                 if line.trim().is_empty() {
                     continue;
                 }
-                
+
                 match serde_json::from_str::<MCPRequest>(&line) {
                     Ok(request) => {
                         let mut server = server.lock().await;
@@ -430,21 +513,25 @@ async fn handle_tcp_connection(mut stream: TcpStream, server: std::sync::Arc<tok
             }
         }
     }
-    
+
     Ok(())
 }
 
-async fn run_tcp_server(host: &str, port: u16, server: WasmForgeServer) -> Result<(), anyhow::Error> {
+async fn run_tcp_server(
+    host: &str,
+    port: u16,
+    server: WasmForgeServer,
+) -> Result<(), anyhow::Error> {
     let addr = format!("{}:{}", host, port);
     let listener = TcpListener::bind(&addr).await?;
     let server = std::sync::Arc::new(tokio::sync::Mutex::new(server));
-    
+
     eprintln!("WasmForge MCP Server listening on {}", addr);
-    
+
     loop {
         let (stream, addr) = listener.accept().await?;
         eprintln!("New connection from {}", addr);
-        
+
         let server_clone = server.clone();
         tokio::spawn(async move {
             if let Err(e) = handle_tcp_connection(stream, server_clone).await {
@@ -456,16 +543,16 @@ async fn run_tcp_server(host: &str, port: u16, server: WasmForgeServer) -> Resul
 
 async fn run_stdio_server(mut server: WasmForgeServer) -> Result<(), anyhow::Error> {
     eprintln!("WasmForge MCP Server started on stdio");
-    
+
     let stdin = io::stdin();
     let reader = BufReader::new(stdin.lock());
-    
+
     for line in reader.lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
         }
-        
+
         match serde_json::from_str::<MCPRequest>(&line) {
             Ok(request) => {
                 let response = handle_mcp_message(request, &mut server).await;
@@ -476,33 +563,29 @@ async fn run_stdio_server(mut server: WasmForgeServer) -> Result<(), anyhow::Err
             }
         }
     }
-    
+
     Ok(())
 }
 
 #[tokio::main]
 async fn main() -> Result<(), anyhow::Error> {
     let args = Args::parse();
-    
+
     // Load configuration
     let config_path = Config::get_config_path();
     let config = Config::load_or_create_default(&config_path)?;
-    
+
     // Validate configuration
     config.validate()?;
-    
+
     println!("📋 WasmForge MCP Server starting...");
     println!("Config: {}", config_path.display());
-    
+
     // Initialize the server with all modules
     let server = WasmForgeServer::new(config).await?;
-    
+
     match args.port {
-        Some(port) => {
-            run_tcp_server(&args.host, port, server).await
-        }
-        None => {
-            run_stdio_server(server).await
-        }
+        Some(port) => run_tcp_server(&args.host, port, server).await,
+        None => run_stdio_server(server).await,
     }
 }
