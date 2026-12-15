@@ -27,7 +27,7 @@ pub struct ModuleConfig {
     pub source: ModuleSource,
     pub enabled: bool,
     pub tools: Option<Vec<ToolConfig>>,
-    pub metadata: Option<HashMap<String, String>>, 
+    pub metadata: Option<HashMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -41,15 +41,23 @@ pub struct ToolConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolSecurityConfig {
-    pub allowed_commands: Option<Vec<String>>, 
+    pub allowed_commands: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ModuleSource {
-    Local { path: PathBuf },
-    Http { url: String, checksum: Option<String> },
-    Registry { name: String, version: Option<String> },
+    Local {
+        path: PathBuf,
+    },
+    Http {
+        url: String,
+        checksum: Option<String>,
+    },
+    Registry {
+        name: String,
+        version: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,47 +81,45 @@ impl Default for Config {
                 default_port: None,
                 default_host: "127.0.0.1".to_string(),
             },
-            modules: vec![
-                ModuleConfig {
-                    name: "test-module".to_string(),
-                    version: Some("0.1.0".to_string()),
-                    description: Some("Test WebAssembly module with basic functions".to_string()),
-                    source: ModuleSource::Local {
-                        path: PathBuf::from("test-modules/test_module.wasm"),
+            modules: vec![ModuleConfig {
+                name: "test-module".to_string(),
+                version: Some("0.1.0".to_string()),
+                description: Some("Test WebAssembly module with basic functions".to_string()),
+                source: ModuleSource::Local {
+                    path: PathBuf::from("test-modules/test_module.wasm"),
+                },
+                enabled: true,
+                tools: Some(vec![
+                    ToolConfig {
+                        name: "add".to_string(),
+                        description: Some("Add two numbers".to_string()),
+                        function_name: "add".to_string(),
+                        parameters: Some(serde_json::json!({
+                            "type": "object",
+                            "properties": {
+                                "a": {"type": "number"},
+                                "b": {"type": "number"}
+                            },
+                            "required": ["a", "b"]
+                        })),
+                        security: None,
                     },
-                    enabled: true,
-                    tools: Some(vec![
-                        ToolConfig {
-                            name: "add".to_string(),
-                            description: Some("Add two numbers".to_string()),
-                            function_name: "add".to_string(),
-                            parameters: Some(serde_json::json!({
-                                "type": "object",
-                                "properties": {
-                                    "a": {"type": "number"},
-                                    "b": {"type": "number"}
-                                },
-                                "required": ["a", "b"]
-                            })),
-                            security: None,
-                        },
-                        ToolConfig {
-                            name: "validate_url".to_string(),
-                            description: Some("Validate URL format".to_string()),
-                            function_name: "validate_url".to_string(),
-                            parameters: Some(serde_json::json!({
-                                "type": "object",
-                                "properties": {
-                                    "url": {"type": "string"}
-                                },
-                                "required": ["url"]
-                            })),
-                            security: None,
-                        },
-                    ]),
-                    metadata: None,
-                }
-            ],
+                    ToolConfig {
+                        name: "validate_url".to_string(),
+                        description: Some("Validate URL format".to_string()),
+                        function_name: "validate_url".to_string(),
+                        parameters: Some(serde_json::json!({
+                            "type": "object",
+                            "properties": {
+                                "url": {"type": "string"}
+                            },
+                            "required": ["url"]
+                        })),
+                        security: None,
+                    },
+                ]),
+                metadata: None,
+            }],
             cache: CacheConfig {
                 directory: cache_dir,
                 max_size_mb: 100,
@@ -127,25 +133,26 @@ impl Config {
     pub fn load_from_file<P: AsRef<Path>>(path: P) -> Result<Self> {
         let contents = fs::read_to_string(&path)
             .with_context(|| format!("Failed to read config file: {}", path.as_ref().display()))?;
-        
+
         let config: Config = toml::from_str(&contents)
             .with_context(|| format!("Failed to parse config file: {}", path.as_ref().display()))?;
-        
+
         Ok(config)
     }
 
     pub fn save_to_file<P: AsRef<Path>>(&self, path: P) -> Result<()> {
-        let contents = toml::to_string_pretty(self)
-            .context("Failed to serialize config to TOML")?;
-        
+        let contents =
+            toml::to_string_pretty(self).context("Failed to serialize config to TOML")?;
+
         if let Some(parent) = path.as_ref().parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("Failed to create config directory: {}", parent.display()))?;
+            fs::create_dir_all(parent).with_context(|| {
+                format!("Failed to create config directory: {}", parent.display())
+            })?;
         }
-        
+
         fs::write(&path, contents)
             .with_context(|| format!("Failed to write config file: {}", path.as_ref().display()))?;
-        
+
         Ok(())
     }
 
@@ -176,8 +183,12 @@ impl Config {
 
     pub fn validate(&self) -> Result<()> {
         // Validate that cache directory can be created
-        fs::create_dir_all(&self.cache.directory)
-            .with_context(|| format!("Cannot create cache directory: {}", self.cache.directory.display()))?;
+        fs::create_dir_all(&self.cache.directory).with_context(|| {
+            format!(
+                "Cannot create cache directory: {}",
+                self.cache.directory.display()
+            )
+        })?;
 
         // Validate enabled modules
         for module in self.enabled_modules() {
@@ -228,4 +239,3 @@ impl Config {
         Ok(())
     }
 }
-
